@@ -71,6 +71,7 @@ async function handleFiles(fileList) {
       renderResult(result);
       setStatus(`Processed ${state.results.length}`);
     } catch (error) {
+      console.error(`Failed to process ${file.name}`, error);
       const result = makeErrorResult(file, error);
       state.results.push(result);
       renderError(result);
@@ -107,9 +108,12 @@ async function extractFramesFromVideo(file, endOffsetSeconds) {
   video.muted = true;
   video.playsInline = true;
   video.src = objectUrl;
+  video.load();
 
   try {
-    await waitForEvent(video, 'loadedmetadata', 15000);
+    if (video.readyState < 1) {
+      await waitForEvent(video, 'loadedmetadata', 20000);
+    }
     await waitUntilReadyForFrame(video);
 
     const duration = video.duration;
@@ -117,8 +121,12 @@ async function extractFramesFromVideo(file, endOffsetSeconds) {
       throw new Error('The browser could not read this video duration.');
     }
 
-    const width = video.videoWidth || 1920;
-    const height = video.videoHeight || 1080;
+    const width = video.videoWidth;
+    const height = video.videoHeight;
+    if (!width || !height) {
+      throw new Error('The browser could not read this video size.');
+    }
+
     const first = await captureFrame(video, 0, width, height);
     const lastTime = Math.max(0, duration - endOffsetSeconds);
     const last = await captureFrame(video, lastTime, width, height);
@@ -150,24 +158,30 @@ async function extractFramesFromVideo(file, endOffsetSeconds) {
 
 async function waitUntilReadyForFrame(video) {
   if (video.readyState >= 2) return;
-  await waitForEvent(video, 'loadeddata', 15000);
+  await waitForEvent(video, 'loadeddata', 20000);
 }
 
 async function captureFrame(video, time, width, height) {
-  if (time > 0.0001) {
-    await seekVideo(video, time);
+  const safeTime = Math.min(Math.max(time, 0), Math.max(video.duration - 0.001, 0));
+
+  if (Math.abs(video.currentTime - safeTime) > 0.002) {
+    await seekVideo(video, safeTime);
   }
 
-  await waitForNextFrame(video);
+  await allowBrowserToPaintVideoFrame(video);
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext('2d', { alpha: false });
+  if (!context) {
+    throw new Error('Could not create a canvas context.');
+  }
+
   context.drawImage(video, 0, 0, width, height);
 
   const blob = await canvasToBlob(canvas, 'image/png', 1);
-  return { blob, time };
+  return { blob, time: safeTime };
 }
 
 function seekVideo(video, time) {
@@ -200,12 +214,18 @@ function seekVideo(video, time) {
   });
 }
 
-function waitForNextFrame(video) {
+async function allowBrowserToPaintVideoFrame(video) {
+  // Some Chromium/Edge builds never fire requestVideoFrameCallback on a paused
+  // local video. Race it against a short timeout so the app cannot hang at 0/1.
   if ('requestVideoFrameCallback' in video) {
-    return new Promise((resolve) => video.requestVideoFrameCallback(() => resolve()));
+    await Promise.race([
+      new Promise((resolve) => video.requestVideoFrameCallback(() => resolve())),
+      sleep(250),
+    ]);
+    return;
   }
 
-  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 }
 
 function canvasToBlob(canvas, type, quality) {
