@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
+  <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
+  <meta name="bingbot" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
+  <meta name="description" content="Local browser utility. Not intended for search indexing." />
+  <title>First + Last Frame Extractor</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="app-shell">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Browser-only MP4 frame grabber</p>
+        <h1>First + Last Frame Extractor</h1>
+        <p class="lede">
+          Drop MP4 files here and export PNG stills for first-frame and last-frame animation anchors.
+          Files stay on your machine and are processed locally in the browser.
+        </p>
+      </div>
+      <div class="status-card" aria-live="polite">
+        <span class="status-label">Status</span>
+        <strong id="statusText">Ready</strong>
+      </div>
+    </header>
+
+    <section class="panel controls" aria-label="Controls">
+      <div class="control-group">
+        <button id="chooseFilesButton" class="primary-button" type="button">Choose MP4 files</button>
+        <input id="fileInput" type="file" accept="video/mp4,.mp4" multiple hidden />
+        <button id="clearButton" class="secondary-button" type="button">Clear</button>
+      </div>
+
+      <label class="field">
+        <span>Last-frame seek offset</span>
+        <input id="offsetInput" type="number" min="0.001" max="1" step="0.001" value="0.040" />
+        <small>Seconds before the end. Increase slightly if the last frame is black or blank.</small>
+      </label>
+
+      <div class="field checkbox-field">
+        <label>
+          <input id="includeZipInput" type="checkbox" checked />
+          Prepare “download all as ZIP”
+        </label>
+        <small>ZIP is generated locally. Large batches may use more memory.</small>
+      </div>
+    </section>
+
+    <section id="dropZone" class="drop-zone" aria-label="Drop zone">
+      <div>
+        <strong>Drop MP4 files here</strong>
+        <span>or use the button above. Multiple files are processed one by one.</span>
+      </div>
+    </section>
+
+    <section class="panel progress-panel" aria-label="Progress">
+      <div class="progress-header">
+        <span id="progressText">No files processed yet.</span>
+        <span id="countText">0 results</span>
+      </div>
+      <div class="progress-track" aria-hidden="true">
+        <div id="progressBar" class="progress-bar"></div>
+      </div>
+      <div class="bulk-actions">
+        <button id="downloadZipButton" class="secondary-button" type="button" disabled>Download all as ZIP</button>
+        <button id="downloadAllButton" class="secondary-button" type="button" disabled>Download PNGs one by one</button>
+      </div>
+    </section>
+
+    <section id="results" class="results" aria-label="Results"></section>
+
+    <section class="panel notes">
+      <h2>Important notes</h2>
+      <ul>
+        <li>This simple version uses the browser video player and canvas, not FFmpeg.</li>
+        <li>The first frame is normally reliable. The final frame is captured near the end of the video using the offset above.</li>
+        <li>For AI video anchor-frame workflows, this is usually visually good enough. It is not a mathematically exact decoder.</li>
+        <li>No file is uploaded. The page only reads files selected from your computer.</li>
+      </ul>
+    </section>
+  </main>
+
+  <template id="resultTemplate">
+    <article class="result-card">
+      <div class="result-head">
+        <div>
+          <h2 class="result-name"></h2>
+          <p class="result-meta"></p>
+        </div>
+        <span class="result-badge">Done</span>
+      </div>
+      <div class="frames-grid">
+        <figure>
+          <img class="first-preview" alt="First frame preview" />
+          <figcaption>First frame</figcaption>
+          <button class="download-first secondary-button" type="button">Download first PNG</button>
+        </figure>
+        <figure>
+          <img class="last-preview" alt="Last frame preview" />
+          <figcaption>Last frame</figcaption>
+          <button class="download-last secondary-button" type="button">Download last PNG</button>
+        </figure>
+      </div>
+    </article>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>

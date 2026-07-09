@@ -1,0 +1,6 @@
+# This site uses <meta name="robots" content="noindex"> in index.html.
+# Do not add Disallow: / here if you want search engines to see the noindex instruction.
+# No Sitemap is provided.
+
+User-agent: *
+Allow: /
