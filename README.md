@@ -1,4 +1,4 @@
-# First + Last Frame Extractor
+# First + Last Frame Extractor 
 
 Browser-only MP4 frame grabber for animation anchor frames.
 
