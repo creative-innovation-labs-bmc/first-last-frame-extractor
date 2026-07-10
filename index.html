@@ -8,7 +8,7 @@
   <meta name="bingbot" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
   <meta name="description" content="Local browser utility. Not intended for search indexing." />
   <title>First + Last Frame Extractor</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <main class="app-shell">
@@ -24,6 +24,7 @@
       <div class="status-card" aria-live="polite">
         <span class="status-label">Status</span>
         <strong id="statusText">Ready</strong>
+        <small id="versionText">v3 QC</small>
       </div>
     </header>
 
@@ -36,8 +37,8 @@
 
       <label class="field">
         <span>Last-frame seek offset</span>
-        <input id="offsetInput" type="number" min="0.001" max="1" step="0.001" value="0.040" />
-        <small>Seconds before the end. Increase slightly if the last frame is black or blank.</small>
+        <input id="offsetInput" type="number" min="0.001" max="2" step="0.001" value="0.080" />
+        <small>Seconds before the end. Increase if the last frame is black, blank, or unreliable.</small>
       </label>
 
       <div class="field checkbox-field">
@@ -70,6 +71,14 @@
       </div>
     </section>
 
+    <section class="panel log-panel" aria-label="Diagnostics">
+      <div class="log-head">
+        <h2>Diagnostics</h2>
+        <button id="copyLogButton" class="secondary-button small-button" type="button">Copy log</button>
+      </div>
+      <pre id="logOutput">Ready. Build v3 QC.</pre>
+    </section>
+
     <section id="results" class="results" aria-label="Results"></section>
 
     <section class="panel notes">
@@ -77,7 +86,7 @@
       <ul>
         <li>This simple version uses the browser video player and canvas, not FFmpeg.</li>
         <li>The first frame is normally reliable. The final frame is captured near the end of the video using the offset above.</li>
-        <li>For AI video anchor-frame workflows, this is usually visually good enough. It is not a mathematically exact decoder.</li>
+        <li>If a file fails, check the Diagnostics panel. Some MP4 codecs may not be playable by your browser.</li>
         <li>No file is uploaded. The page only reads files selected from your computer.</li>
       </ul>
     </section>
@@ -107,6 +116,6 @@
     </article>
   </template>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

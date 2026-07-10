@@ -1,3 +1,5 @@
+const APP_VERSION = 'v3-qc-2026-07-09';
+
 const chooseFilesButton = document.getElementById('chooseFilesButton');
 const fileInput = document.getElementById('fileInput');
 const clearButton = document.getElementById('clearButton');
@@ -10,20 +12,37 @@ const progressBar = document.getElementById('progressBar');
 const resultsElement = document.getElementById('results');
 const resultTemplate = document.getElementById('resultTemplate');
 const statusText = document.getElementById('statusText');
+const versionText = document.getElementById('versionText');
 const downloadZipButton = document.getElementById('downloadZipButton');
 const downloadAllButton = document.getElementById('downloadAllButton');
+const copyLogButton = document.getElementById('copyLogButton');
+const logOutput = document.getElementById('logOutput');
 
 const state = {
   results: [],
   previewUrls: [],
   processing: false,
+  logLines: [`Ready. Build ${APP_VERSION}.`],
 };
+
+versionText.textContent = APP_VERSION;
 
 chooseFilesButton.addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', () => handleFiles(fileInput.files));
 clearButton.addEventListener('click', clearResults);
 downloadZipButton.addEventListener('click', downloadZip);
 downloadAllButton.addEventListener('click', downloadAllOneByOne);
+includeZipInput.addEventListener('change', () => {
+  downloadZipButton.disabled = !hasSuccessfulResults() || !includeZipInput.checked;
+});
+copyLogButton.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(state.logLines.join('\n'));
+    setStatus('Log copied');
+  } catch {
+    setStatus('Could not copy log');
+  }
+});
 
 ['dragenter', 'dragover'].forEach((eventName) => {
   dropZone.addEventListener(eventName, (event) => {
@@ -44,10 +63,20 @@ dropZone.addEventListener('drop', (event) => {
   if (files?.length) handleFiles(files);
 });
 
+window.addEventListener('error', (event) => {
+  addLog(`Window error: ${event.message || 'Unknown error'}`);
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  addLog(`Unhandled promise rejection: ${event.reason?.message || event.reason || 'Unknown rejection'}`);
+});
+
 async function handleFiles(fileList) {
   if (state.processing) return;
 
   const files = Array.from(fileList).filter(isProbablyMp4);
+  addLog(`Selected ${fileList.length} file(s). MP4 candidates: ${files.length}.`);
+
   if (!files.length) {
     setStatus('No MP4 files found');
     progressText.textContent = 'Choose or drop MP4 files.';
@@ -60,31 +89,40 @@ async function handleFiles(fileList) {
   updateProgress(0, files.length);
 
   const offset = readOffset();
+  addLog(`Using last-frame offset: ${offset.toFixed(3)}s.`);
+
+  let successCount = 0;
+  let failCount = 0;
 
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i];
     progressText.textContent = `Processing ${i + 1} of ${files.length}: ${file.name}`;
+    setStatus(`Processing ${i + 1}/${files.length}`);
+    addLog(`Start: ${file.name} (${formatBytes(file.size)}, type: ${file.type || 'unknown'}).`);
 
     try {
-      const result = await extractFramesFromVideo(file, offset);
+      const result = await extractFramesFromVideo(file, offset, (message) => addLog(`${file.name}: ${message}`));
       state.results.push(result);
       renderResult(result);
-      setStatus(`Processed ${state.results.length}`);
+      successCount += 1;
+      addLog(`Done: ${file.name}.`);
     } catch (error) {
       console.error(`Failed to process ${file.name}`, error);
       const result = makeErrorResult(file, error);
       state.results.push(result);
       renderError(result);
-      setStatus('Some files failed');
+      failCount += 1;
+      addLog(`FAILED: ${file.name}: ${result.message}`);
     }
 
     updateProgress(i + 1, files.length);
   }
 
-  progressText.textContent = `Finished. ${state.results.length} result${state.results.length === 1 ? '' : 's'} available.`;
-  countText.textContent = `${state.results.length} result${state.results.length === 1 ? '' : 's'}`;
+  progressText.textContent = `Finished. ${successCount} succeeded, ${failCount} failed.`;
+  countText.textContent = `${successCount} OK / ${failCount} failed`;
   downloadAllButton.disabled = !hasSuccessfulResults();
   downloadZipButton.disabled = !hasSuccessfulResults() || !includeZipInput.checked;
+  setStatus(failCount ? 'Finished with errors' : 'Finished');
   toggleInputs(true);
   state.processing = false;
   fileInput.value = '';
@@ -97,39 +135,45 @@ function isProbablyMp4(file) {
 function readOffset() {
   const value = Number.parseFloat(offsetInput.value);
   if (Number.isFinite(value) && value > 0) return value;
-  return 0.04;
+  return 0.08;
 }
 
-async function extractFramesFromVideo(file, endOffsetSeconds) {
+async function extractFramesFromVideo(file, endOffsetSeconds, log) {
   const objectUrl = URL.createObjectURL(file);
   const video = document.createElement('video');
 
   video.preload = 'auto';
   video.muted = true;
   video.playsInline = true;
+  video.disablePictureInPicture = true;
   video.src = objectUrl;
-  video.load();
 
   try {
-    if (video.readyState < 1) {
-      await waitForEvent(video, 'loadedmetadata', 20000);
-    }
-    await waitUntilReadyForFrame(video);
+    log('Loading metadata.');
+    video.load();
+    await waitForMetadata(video, 20000);
 
     const duration = video.duration;
     if (!Number.isFinite(duration) || duration <= 0) {
-      throw new Error('The browser could not read this video duration.');
+      throw new Error('The browser could not read this video duration. The codec or MP4 structure may not be supported by this browser.');
     }
 
     const width = video.videoWidth;
     const height = video.videoHeight;
     if (!width || !height) {
-      throw new Error('The browser could not read this video size.');
+      throw new Error('The browser could not read this video size. The codec may not be supported by this browser.');
     }
 
-    const first = await captureFrame(video, 0, width, height);
+    log(`Metadata OK: ${width}x${height}, ${duration.toFixed(3)}s.`);
+
+    const firstTime = 0;
     const lastTime = Math.max(0, duration - endOffsetSeconds);
-    const last = await captureFrame(video, lastTime, width, height);
+
+    log(`Capturing first frame at ${firstTime.toFixed(3)}s.`);
+    const first = await captureFrame(video, firstTime, width, height, log);
+
+    log(`Capturing last frame at ${lastTime.toFixed(3)}s.`);
+    const last = await captureFrame(video, lastTime, width, height, log);
 
     const baseName = stripExtension(file.name);
     const firstName = `${baseName}_FirstFrame.png`;
@@ -142,6 +186,8 @@ async function extractFramesFromVideo(file, endOffsetSeconds) {
       width,
       height,
       offset: endOffsetSeconds,
+      firstTime: first.time,
+      lastTime: last.time,
       firstName,
       lastName,
       firstBlob: first.blob,
@@ -151,81 +197,140 @@ async function extractFramesFromVideo(file, endOffsetSeconds) {
     };
   } finally {
     URL.revokeObjectURL(objectUrl);
+    video.pause();
     video.removeAttribute('src');
     video.load();
   }
 }
 
-async function waitUntilReadyForFrame(video) {
-  if (video.readyState >= 2) return;
-  await waitForEvent(video, 'loadeddata', 20000);
+async function waitForMetadata(video, timeoutMs) {
+  if (video.readyState >= HTMLMediaElement.HAVE_METADATA && video.videoWidth && video.videoHeight) return;
+
+  await waitUntil(() => {
+    if (video.error) {
+      throw new Error(mediaErrorMessage(video.error));
+    }
+    return video.readyState >= HTMLMediaElement.HAVE_METADATA && video.videoWidth && video.videoHeight;
+  }, timeoutMs, 'Timed out while loading video metadata. The file may be unsupported or blocked by the browser.');
 }
 
-async function captureFrame(video, time, width, height) {
-  const safeTime = Math.min(Math.max(time, 0), Math.max(video.duration - 0.001, 0));
+async function captureFrame(video, requestedTime, width, height, log) {
+  const maxTime = Math.max(video.duration - 0.001, 0);
+  const safeTime = Math.min(Math.max(requestedTime, 0), maxTime);
 
-  if (Math.abs(video.currentTime - safeTime) > 0.002) {
-    await seekVideo(video, safeTime);
-  }
-
-  await allowBrowserToPaintVideoFrame(video);
+  await seekVideo(video, safeTime, log);
+  await waitForDecodedFrame(video, log);
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const context = canvas.getContext('2d', { alpha: false });
-  if (!context) {
-    throw new Error('Could not create a canvas context.');
-  }
+
+  const context = canvas.getContext('2d', { alpha: false, willReadFrequently: false });
+  if (!context) throw new Error('Could not create a canvas context.');
 
   context.drawImage(video, 0, 0, width, height);
 
   const blob = await canvasToBlob(canvas, 'image/png', 1);
+  if (!blob || blob.size === 0) throw new Error('Could not create PNG from the canvas.');
+
   return { blob, time: safeTime };
 }
 
-function seekVideo(video, time) {
-  return new Promise((resolve, reject) => {
-    const safeTime = Math.min(Math.max(time, 0), Math.max(video.duration - 0.001, 0));
-    const timeout = window.setTimeout(() => {
-      cleanup();
-      reject(new Error(`Timed out while seeking to ${safeTime.toFixed(3)}s.`));
-    }, 15000);
+async function seekVideo(video, time, log) {
+  const current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
 
-    const cleanup = () => {
-      window.clearTimeout(timeout);
-      video.removeEventListener('seeked', onSeeked);
-      video.removeEventListener('error', onError);
-    };
-
-    const onSeeked = () => {
-      cleanup();
-      resolve();
-    };
-
-    const onError = () => {
-      cleanup();
-      reject(new Error('The browser reported a video seek error.'));
-    };
-
-    video.addEventListener('seeked', onSeeked, { once: true });
-    video.addEventListener('error', onError, { once: true });
-    video.currentTime = safeTime;
-  });
-}
-
-async function allowBrowserToPaintVideoFrame(video) {
-  // Some Chromium/Edge builds never fire requestVideoFrameCallback on a paused
-  // local video. Race it against a short timeout so the app cannot hang at 0/1.
-  if ('requestVideoFrameCallback' in video) {
-    await Promise.race([
-      new Promise((resolve) => video.requestVideoFrameCallback(() => resolve())),
-      sleep(250),
-    ]);
+  if (Math.abs(current - time) <= 0.002 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+    log(`Seek skipped, already at ${time.toFixed(3)}s.`);
     return;
   }
 
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  log(`Seeking to ${time.toFixed(3)}s.`);
+
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const timeout = window.setTimeout(() => {
+      finish(reject, new Error(`Timed out while seeking to ${time.toFixed(3)}s.`));
+    }, 15000);
+
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      video.removeEventListener('seeked', onSeeked);
+      video.removeEventListener('loadeddata', onLoadedData);
+      video.removeEventListener('canplay', onCanPlay);
+      video.removeEventListener('error', onError);
+      fn(value);
+    };
+
+    const onSeeked = () => finish(resolve);
+    const onLoadedData = () => {
+      if (Math.abs(video.currentTime - time) <= 0.050) finish(resolve);
+    };
+    const onCanPlay = () => {
+      if (Math.abs(video.currentTime - time) <= 0.050) finish(resolve);
+    };
+    const onError = () => finish(reject, new Error(mediaErrorMessage(video.error)));
+
+    video.addEventListener('seeked', onSeeked, { once: true });
+    video.addEventListener('loadeddata', onLoadedData, { once: true });
+    video.addEventListener('canplay', onCanPlay, { once: true });
+    video.addEventListener('error', onError, { once: true });
+
+    try {
+      video.currentTime = time;
+    } catch (error) {
+      finish(reject, error);
+    }
+  });
+}
+
+async function waitForDecodedFrame(video, log) {
+  // Do not rely solely on requestVideoFrameCallback. On some corporate Edge/Chrome
+  // builds it does not fire reliably for paused blob videos. The two RAFs and small
+  // delay give the compositor time to present the seeked frame before drawImage.
+  await nextAnimationFrame();
+  await nextAnimationFrame();
+  await sleep(60);
+
+  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+    log('Waiting for current frame data.');
+    await waitUntil(() => {
+      if (video.error) throw new Error(mediaErrorMessage(video.error));
+      return video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+    }, 5000, 'Timed out waiting for current frame data.');
+  }
+}
+
+function waitUntil(predicate, timeoutMs, timeoutMessage) {
+  return new Promise((resolve, reject) => {
+    const start = performance.now();
+
+    const tick = () => {
+      try {
+        if (predicate()) {
+          resolve();
+          return;
+        }
+      } catch (error) {
+        reject(error);
+        return;
+      }
+
+      if (performance.now() - start > timeoutMs) {
+        reject(new Error(timeoutMessage));
+        return;
+      }
+
+      window.setTimeout(tick, 50);
+    };
+
+    tick();
+  });
+}
+
+function nextAnimationFrame() {
+  return new Promise((resolve) => requestAnimationFrame(resolve));
 }
 
 function canvasToBlob(canvas, type, quality) {
@@ -237,32 +342,15 @@ function canvasToBlob(canvas, type, quality) {
   });
 }
 
-function waitForEvent(target, eventName, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    const timeout = window.setTimeout(() => {
-      cleanup();
-      reject(new Error(`Timed out waiting for ${eventName}.`));
-    }, timeoutMs);
-
-    const cleanup = () => {
-      window.clearTimeout(timeout);
-      target.removeEventListener(eventName, onEvent);
-      target.removeEventListener('error', onError);
-    };
-
-    const onEvent = () => {
-      cleanup();
-      resolve();
-    };
-
-    const onError = () => {
-      cleanup();
-      reject(new Error('The browser could not load this video.'));
-    };
-
-    target.addEventListener(eventName, onEvent, { once: true });
-    target.addEventListener('error', onError, { once: true });
-  });
+function mediaErrorMessage(error) {
+  if (!error) return 'The browser could not load this video.';
+  const messages = {
+    1: 'Video loading was aborted.',
+    2: 'A network error occurred while loading the video.',
+    3: 'The browser could not decode this video. The codec may be unsupported.',
+    4: 'The browser says this MP4 source is not supported. The codec may be unsupported.',
+  };
+  return messages[error.code] || `Video error code ${error.code}.`;
 }
 
 function renderResult(result) {
@@ -271,7 +359,7 @@ function renderResult(result) {
   const fragment = resultTemplate.content.cloneNode(true);
   const card = fragment.querySelector('.result-card');
   fragment.querySelector('.result-name').textContent = result.sourceName;
-  fragment.querySelector('.result-meta').textContent = `${result.width}×${result.height} • ${formatSeconds(result.duration)} • last offset ${result.offset.toFixed(3)}s`;
+  fragment.querySelector('.result-meta').textContent = `${result.width}×${result.height} • ${formatSeconds(result.duration)} • first ${result.firstTime.toFixed(3)}s • last ${result.lastTime.toFixed(3)}s`;
   fragment.querySelector('.first-preview').src = result.firstPreviewUrl;
   fragment.querySelector('.last-preview').src = result.lastPreviewUrl;
 
@@ -320,6 +408,8 @@ function clearResults() {
   countText.textContent = '0 results';
   downloadZipButton.disabled = true;
   downloadAllButton.disabled = true;
+  state.logLines = [`Ready. Build ${APP_VERSION}.`];
+  logOutput.textContent = state.logLines.join('\n');
   setStatus('Ready');
 }
 
@@ -334,6 +424,15 @@ function setStatus(message) {
   statusText.textContent = message;
 }
 
+function addLog(message) {
+  const stamp = new Date().toLocaleTimeString();
+  const line = `[${stamp}] ${message}`;
+  state.logLines.push(line);
+  if (state.logLines.length > 300) state.logLines.shift();
+  logOutput.textContent = state.logLines.join('\n');
+  logOutput.scrollTop = logOutput.scrollHeight;
+}
+
 function hasSuccessfulResults() {
   return state.results.some((result) => result.ok);
 }
@@ -344,6 +443,19 @@ function stripExtension(fileName) {
 
 function formatSeconds(seconds) {
   return `${seconds.toFixed(3)}s`;
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return 'unknown size';
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = bytes / 1024;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unitIndex]}`;
 }
 
 function downloadBlob(blob, filename) {
