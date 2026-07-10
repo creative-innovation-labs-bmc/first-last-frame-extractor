@@ -1,5 +1,6 @@
-const APP_VERSION = 'v3-qc-2026-07-09';
+const APP_VERSION = 'v5-mobile-qc-2026-07-10';
 
+const appShell = document.querySelector('.app-shell');
 const chooseFilesButton = document.getElementById('chooseFilesButton');
 const fileInput = document.getElementById('fileInput');
 const clearButton = document.getElementById('clearButton');
@@ -30,6 +31,7 @@ versionText.textContent = APP_VERSION;
 chooseFilesButton.addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', () => handleFiles(fileInput.files));
 clearButton.addEventListener('click', clearResults);
+addLog(`Platform: ${navigator.userAgent || 'unknown'} | touch: ${navigator.maxTouchPoints || 0} | viewport: ${window.innerWidth}x${window.innerHeight}`);
 downloadZipButton.addEventListener('click', downloadZip);
 downloadAllButton.addEventListener('click', downloadAllOneByOne);
 includeZipInput.addEventListener('change', () => {
@@ -166,6 +168,9 @@ async function extractFramesFromVideo(file, endOffsetSeconds, log) {
 
     log(`Metadata OK: ${width}x${height}, ${duration.toFixed(3)}s.`);
 
+    const mp4Info = await readMp4VideoInfo(file, duration, log);
+    log(`Video info: frame rate ${mp4Info.frameRateLabel}, codec ${mp4Info.codecLabel}.`);
+
     const firstTime = 0;
     const lastTime = Math.max(0, duration - endOffsetSeconds);
 
@@ -185,6 +190,10 @@ async function extractFramesFromVideo(file, endOffsetSeconds, log) {
       duration,
       width,
       height,
+      frameRate: mp4Info.frameRate,
+      frameRateLabel: mp4Info.frameRateLabel,
+      codec: mp4Info.codec,
+      codecLabel: mp4Info.codecLabel,
       offset: endOffsetSeconds,
       firstTime: first.time,
       lastTime: last.time,
@@ -359,7 +368,7 @@ function renderResult(result) {
   const fragment = resultTemplate.content.cloneNode(true);
   const card = fragment.querySelector('.result-card');
   fragment.querySelector('.result-name').textContent = result.sourceName;
-  fragment.querySelector('.result-meta').textContent = `${result.width}×${result.height} • ${formatSeconds(result.duration)} • first ${result.firstTime.toFixed(3)}s • last ${result.lastTime.toFixed(3)}s`;
+  fragment.querySelector('.result-meta').innerHTML = makeResultMetaHtml(result);
   fragment.querySelector('.first-preview').src = result.firstPreviewUrl;
   fragment.querySelector('.last-preview').src = result.lastPreviewUrl;
 
@@ -367,6 +376,11 @@ function renderResult(result) {
   fragment.querySelector('.download-last').addEventListener('click', () => downloadBlob(result.lastBlob, result.lastName));
 
   resultsElement.prepend(card);
+  appShell?.classList.add('has-results');
+  window.setTimeout(() => {
+    const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    card.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+  }, 80);
 }
 
 function renderError(result) {
@@ -381,6 +395,31 @@ function renderError(result) {
   fragment.querySelector('.download-first').disabled = true;
   fragment.querySelector('.download-last').disabled = true;
   resultsElement.prepend(card);
+  appShell?.classList.add('has-results');
+}
+
+
+function makeResultMetaHtml(result) {
+  const items = [
+    `${escapeHtml(String(result.width))}×${escapeHtml(String(result.height))}`,
+    `duration: <strong>${escapeHtml(formatSeconds(result.duration))}</strong>`,
+    `frame rate: <strong>${escapeHtml(result.frameRateLabel || 'unknown')}</strong>`,
+    `codec: <strong>${escapeHtml(result.codecLabel || 'unknown')}</strong>`,
+    `first ${escapeHtml(result.firstTime.toFixed(3))}s`,
+    `last ${escapeHtml(result.lastTime.toFixed(3))}s`,
+  ];
+
+  return items.map((item) => `<span class="meta-item">${item}</span>`).join('');
+}
+
+function escapeHtml(value) {
+  return value.replace(/[&<>'"]/g, (char) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;',
+  }[char]));
 }
 
 function makeErrorResult(file, error) {
@@ -403,6 +442,7 @@ function clearResults() {
   state.results = [];
   state.previewUrls = [];
   resultsElement.innerHTML = '';
+  appShell?.classList.remove('has-results');
   progressBar.style.width = '0%';
   progressText.textContent = 'No files processed yet.';
   countText.textContent = '0 results';
@@ -456,6 +496,263 @@ function formatBytes(bytes) {
     unitIndex += 1;
   }
   return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unitIndex]}`;
+}
+
+
+async function readMp4VideoInfo(file, fallbackDurationSeconds, log) {
+  try {
+    const buffer = await file.arrayBuffer();
+    const parsed = parseMp4VideoInfo(buffer, fallbackDurationSeconds);
+    return parsed;
+  } catch (error) {
+    log(`MP4 metadata parser unavailable: ${error?.message || error}.`);
+    return {
+      frameRate: null,
+      frameRateLabel: 'unknown',
+      codec: null,
+      codecLabel: 'unknown',
+    };
+  }
+}
+
+function parseMp4VideoInfo(buffer, fallbackDurationSeconds) {
+  const view = new DataView(buffer);
+  const root = readChildBoxes(view, 0, view.byteLength);
+  const moov = root.find((box) => box.type === 'moov');
+  if (!moov) return unknownMp4Info();
+
+  const tracks = readChildBoxes(view, moov.dataStart, moov.dataEnd).filter((box) => box.type === 'trak');
+
+  for (const trak of tracks) {
+    const info = readTrackInfo(view, trak, fallbackDurationSeconds);
+    if (info?.isVideo) return info;
+  }
+
+  return unknownMp4Info();
+}
+
+function readTrackInfo(view, trak, fallbackDurationSeconds) {
+  const trakChildren = readChildBoxes(view, trak.dataStart, trak.dataEnd);
+  const mdia = trakChildren.find((box) => box.type === 'mdia');
+  if (!mdia) return null;
+
+  const mdiaChildren = readChildBoxes(view, mdia.dataStart, mdia.dataEnd);
+  const hdlr = mdiaChildren.find((box) => box.type === 'hdlr');
+  const handler = hdlr ? readHandlerType(view, hdlr) : null;
+  if (handler !== 'vide') return null;
+
+  const mdhd = mdiaChildren.find((box) => box.type === 'mdhd');
+  const timing = mdhd ? readMdhd(view, mdhd) : null;
+
+  const minf = mdiaChildren.find((box) => box.type === 'minf');
+  const stbl = minf ? readChildBoxes(view, minf.dataStart, minf.dataEnd).find((box) => box.type === 'stbl') : null;
+  const stblChildren = stbl ? readChildBoxes(view, stbl.dataStart, stbl.dataEnd) : [];
+
+  const stsd = stblChildren.find((box) => box.type === 'stsd');
+  const stts = stblChildren.find((box) => box.type === 'stts');
+  const stsz = stblChildren.find((box) => box.type === 'stsz');
+  const stz2 = stblChildren.find((box) => box.type === 'stz2');
+
+  const codec = stsd ? readStsdCodec(view, stsd) : null;
+  const codecLabel = codec ? formatCodecLabel(codec) : 'unknown';
+
+  const sttsInfo = stts ? readStts(view, stts) : null;
+  const sampleCountFromSize = stsz ? readStszSampleCount(view, stsz) : stz2 ? readStz2SampleCount(view, stz2) : null;
+  const sampleCount = sttsInfo?.sampleCount || sampleCountFromSize || null;
+
+  const trackDurationSeconds = timing && timing.timescale > 0 && timing.duration > 0
+    ? timing.duration / timing.timescale
+    : fallbackDurationSeconds;
+
+  let frameRate = null;
+  if (sttsInfo?.sampleCount && sttsInfo.durationTicks && timing?.timescale) {
+    frameRate = sttsInfo.sampleCount / (sttsInfo.durationTicks / timing.timescale);
+  } else if (sampleCount && Number.isFinite(trackDurationSeconds) && trackDurationSeconds > 0) {
+    frameRate = sampleCount / trackDurationSeconds;
+  }
+
+  return {
+    isVideo: true,
+    frameRate,
+    frameRateLabel: formatFrameRateLabel(frameRate),
+    codec,
+    codecLabel,
+  };
+}
+
+function readChildBoxes(view, start, end) {
+  const boxes = [];
+  let offset = start;
+
+  while (offset + 8 <= end) {
+    const boxStart = offset;
+    let size = view.getUint32(offset, false);
+    const type = readType(view, offset + 4);
+    offset += 8;
+
+    if (size === 1) {
+      if (offset + 8 > end) break;
+      const largeSize = view.getBigUint64(offset, false);
+      size = Number(largeSize);
+      offset += 8;
+    } else if (size === 0) {
+      size = end - boxStart;
+    }
+
+    if (type === 'uuid') offset += 16;
+    if (!Number.isFinite(size) || size < offset - boxStart) break;
+
+    const boxEnd = Math.min(boxStart + size, end);
+    if (boxEnd < offset) break;
+
+    boxes.push({ type, start: boxStart, end: boxEnd, dataStart: offset, dataEnd: boxEnd });
+    offset = boxEnd;
+  }
+
+  return boxes;
+}
+
+function readType(view, offset) {
+  return String.fromCharCode(
+    view.getUint8(offset),
+    view.getUint8(offset + 1),
+    view.getUint8(offset + 2),
+    view.getUint8(offset + 3),
+  );
+}
+
+function readHandlerType(view, hdlr) {
+  const offset = hdlr.dataStart;
+  if (offset + 12 > hdlr.dataEnd) return null;
+  return readType(view, offset + 8);
+}
+
+function readMdhd(view, mdhd) {
+  const offset = mdhd.dataStart;
+  if (offset + 4 > mdhd.dataEnd) return null;
+  const version = view.getUint8(offset);
+
+  if (version === 1) {
+    if (offset + 32 > mdhd.dataEnd) return null;
+    const timescale = view.getUint32(offset + 20, false);
+    const duration = Number(view.getBigUint64(offset + 24, false));
+    return { timescale, duration };
+  }
+
+  if (offset + 24 > mdhd.dataEnd) return null;
+  const timescale = view.getUint32(offset + 12, false);
+  const duration = view.getUint32(offset + 16, false);
+  return { timescale, duration };
+}
+
+function readStsdCodec(view, stsd) {
+  const offset = stsd.dataStart;
+  if (offset + 16 > stsd.dataEnd) return null;
+  const entryCount = view.getUint32(offset + 4, false);
+  if (!entryCount) return null;
+
+  const sampleEntryOffset = offset + 8;
+  if (sampleEntryOffset + 8 > stsd.dataEnd) return null;
+
+  const codecType = readType(view, sampleEntryOffset + 4);
+  const sampleEntrySize = view.getUint32(sampleEntryOffset, false);
+  const sampleEntryEnd = Math.min(sampleEntryOffset + sampleEntrySize, stsd.dataEnd);
+  const details = readCodecDetails(view, codecType, sampleEntryOffset + 8, sampleEntryEnd);
+
+  return details ? `${codecType}.${details}` : codecType;
+}
+
+function readCodecDetails(view, codecType, sampleEntryDataStart, sampleEntryEnd) {
+  // Visual sample entries have a 78-byte header after the 8-byte sample-entry header.
+  const childStart = sampleEntryDataStart + 78;
+  if (childStart >= sampleEntryEnd) return null;
+
+  const children = readChildBoxes(view, childStart, sampleEntryEnd);
+
+  if (codecType === 'avc1' || codecType === 'avc3') {
+    const avcC = children.find((box) => box.type === 'avcC');
+    if (avcC && avcC.dataStart + 4 <= avcC.dataEnd) {
+      const profile = toHex2(view.getUint8(avcC.dataStart + 1));
+      const compat = toHex2(view.getUint8(avcC.dataStart + 2));
+      const level = toHex2(view.getUint8(avcC.dataStart + 3));
+      return `${profile}${compat}${level}`;
+    }
+  }
+
+  if (codecType === 'av01') {
+    const av1C = children.find((box) => box.type === 'av1C');
+    if (av1C && av1C.dataStart + 4 <= av1C.dataEnd) return 'av1';
+  }
+
+  return null;
+}
+
+function readStts(view, stts) {
+  const offset = stts.dataStart;
+  if (offset + 8 > stts.dataEnd) return null;
+  const entryCount = view.getUint32(offset + 4, false);
+  let sampleCount = 0;
+  let durationTicks = 0;
+  let cursor = offset + 8;
+
+  for (let i = 0; i < entryCount && cursor + 8 <= stts.dataEnd; i += 1) {
+    const count = view.getUint32(cursor, false);
+    const delta = view.getUint32(cursor + 4, false);
+    sampleCount += count;
+    durationTicks += count * delta;
+    cursor += 8;
+  }
+
+  return { sampleCount, durationTicks };
+}
+
+function readStszSampleCount(view, stsz) {
+  const offset = stsz.dataStart;
+  if (offset + 12 > stsz.dataEnd) return null;
+  return view.getUint32(offset + 8, false);
+}
+
+function readStz2SampleCount(view, stz2) {
+  const offset = stz2.dataStart;
+  if (offset + 12 > stz2.dataEnd) return null;
+  return view.getUint32(offset + 8, false);
+}
+
+function unknownMp4Info() {
+  return {
+    frameRate: null,
+    frameRateLabel: 'unknown',
+    codec: null,
+    codecLabel: 'unknown',
+  };
+}
+
+function formatFrameRateLabel(frameRate) {
+  if (!Number.isFinite(frameRate) || frameRate <= 0) return 'unknown';
+  const rounded = Math.round(frameRate * 1000) / 1000;
+  const common = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60];
+  const match = common.find((value) => Math.abs(rounded - value) < 0.02);
+  const value = match || rounded;
+  return `${value.toFixed(Math.abs(value - Math.round(value)) < 0.001 ? 0 : 2)} fps`;
+}
+
+function formatCodecLabel(codec) {
+  if (!codec) return 'unknown';
+  const family = codec.split('.')[0];
+  const labels = {
+    avc1: 'H.264 AVC',
+    avc3: 'H.264 AVC',
+    hvc1: 'H.265 HEVC',
+    hev1: 'H.265 HEVC',
+    av01: 'AV1',
+    mp4v: 'MPEG-4 Visual',
+    vp09: 'VP9',
+  };
+  return labels[family] ? `${labels[family]} (${codec})` : codec;
+}
+
+function toHex2(value) {
+  return value.toString(16).padStart(2, '0').toUpperCase();
 }
 
 function downloadBlob(blob, filename) {
