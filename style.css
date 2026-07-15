@@ -25,6 +25,7 @@ body {
 }
 
 button, input { font: inherit; }
+button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 
 button {
   border: 0;
@@ -40,7 +41,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .app-shell {
   width: min(1180px, calc(100% - 48px));
   margin: 0 auto;
-  padding: 72px 0 56px;
+  padding: 56px 0 56px;
 }
 
 .hero {
@@ -48,7 +49,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   grid-template-columns: 1fr auto;
   gap: 40px;
   align-items: start;
-  margin-bottom: 30px;
+  margin-bottom: 24px;
 }
 
 .eyebrow {
@@ -78,7 +79,7 @@ h1 {
 
 .status-card {
   min-width: 240px;
-  padding: 22px 20px;
+  padding: 20px;
   border: 1px solid var(--line);
   border-radius: 24px;
   background: rgba(40, 40, 41, 0.9);
@@ -111,7 +112,7 @@ h1 {
   gap: 28px;
   align-items: center;
   padding: 20px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .control-group {
@@ -154,18 +155,18 @@ h1 {
 
 .drop-zone {
   display: grid;
-  min-height: 220px;
+  min-height: 180px;
   place-items: center;
-  margin: 18px 0;
+  margin: 16px 0;
   border-style: dashed;
   background: rgba(45, 47, 45, 0.85);
   text-align: center;
 }
 .drop-zone.is-dragging { border-color: var(--green); background: rgba(137, 201, 37, 0.12); }
-.drop-zone strong { display: block; font-size: clamp(34px, 5vw, 52px); line-height: 1; }
+.drop-zone strong { display: block; font-size: clamp(30px, 5vw, 48px); line-height: 1; }
 .drop-zone span { display: block; margin-top: 14px; color: var(--muted); font-size: 16px; }
 
-.progress-panel { padding: 18px; margin-bottom: 18px; }
+.progress-panel { padding: 16px 18px; margin-bottom: 18px; }
 .progress-header {
   display: flex;
   justify-content: space-between;
@@ -183,24 +184,12 @@ h1 {
 .progress-bar { width: 0%; height: 100%; background: var(--green); transition: width 150ms ease; }
 .bulk-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 
-.log-panel { padding: 18px; margin-bottom: 22px; }
-.log-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.log-head h2 { margin: 0; font-size: 18px; }
-#logOutput {
-  max-height: 220px;
-  overflow: auto;
-  margin: 14px 0 0;
-  padding: 14px;
-  color: #dfe3dc;
-  background: #141514;
-  border: 1px solid #333531;
-  border-radius: 14px;
-  white-space: pre-wrap;
-  font-size: 13px;
-  line-height: 1.5;
+.results {
+  display: grid;
+  gap: 18px;
+  margin-bottom: 18px;
+  scroll-margin-top: 18px;
 }
-
-.results { display: grid; gap: 18px; }
 .result-card {
   padding: 18px;
   border: 1px solid var(--line);
@@ -209,9 +198,24 @@ h1 {
   box-shadow: var(--shadow);
 }
 .result-card.error-card { border-color: rgba(255, 122, 122, 0.65); }
-.result-head { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-.result-name { margin: 0 0 6px; font-size: 22px; overflow-wrap: anywhere; }
-.result-meta { margin: 0; color: var(--muted); }
+.result-head { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.result-name { margin: 0 0 8px; font-size: 22px; overflow-wrap: anywhere; }
+.result-meta { margin: 0; color: var(--muted); line-height: 1.45; }
+.result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.result-meta strong { color: #e5e7e2; font-weight: 800; }
+.meta-item {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 3px 9px;
+  border: 1px solid rgba(255,255,255,0.07);
+  border-radius: 999px;
+  background: rgba(255,255,255,0.035);
+}
 .result-badge {
   align-self: start;
   padding: 8px 12px;
@@ -226,18 +230,134 @@ figure { margin: 0; }
 img {
   display: block;
   width: 100%;
-  height: auto;
+  max-height: min(48vh, 520px);
+  object-fit: contain;
   border: 1px solid var(--line);
   border-radius: 18px;
   background: #121312;
 }
 figcaption { margin: 10px 0; color: var(--muted); font-weight: 800; }
+
+.log-panel { padding: 18px; margin-bottom: 22px; }
+.log-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.log-head h2 { margin: 0; font-size: 18px; }
+#logOutput {
+  max-height: 180px;
+  overflow: auto;
+  margin: 14px 0 0;
+  padding: 14px;
+  color: #dfe3dc;
+  background: #141514;
+  border: 1px solid #333531;
+  border-radius: 14px;
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .notes { margin-top: 22px; padding: 18px; color: var(--muted); }
 .notes h2 { margin: 0 0 8px; color: var(--text); }
 .notes ul { margin: 0; padding-left: 20px; line-height: 1.55; }
 
+/* After a successful run, remove non-essential upload space so extracted frames sit higher. */
+.app-shell.has-results { padding-top: 28px; }
+.app-shell.has-results .hero { margin-bottom: 14px; }
+.app-shell.has-results h1 { font-size: clamp(36px, 5vw, 54px); }
+.app-shell.has-results .lede { display: none; }
+.app-shell.has-results .controls { padding: 14px 18px; margin-bottom: 12px; }
+.app-shell.has-results .drop-zone { display: none; }
+.app-shell.has-results .progress-panel { padding: 14px 18px; margin: 12px 0 14px; }
+.app-shell.has-results .bulk-actions { margin-top: 12px; }
+
 @media (max-width: 900px) {
-  .app-shell { width: min(100% - 28px, 1180px); padding-top: 38px; }
-  .hero, .controls, .frames-grid { grid-template-columns: 1fr; }
-  .status-card { min-width: 0; }
+  .app-shell {
+    width: min(100% - 24px, 1180px);
+    padding: max(22px, env(safe-area-inset-top)) 0 max(36px, env(safe-area-inset-bottom));
+  }
+  .hero,
+  .controls,
+  .frames-grid {
+    grid-template-columns: 1fr;
+  }
+  .hero { gap: 16px; margin-bottom: 16px; }
+  h1 { font-size: clamp(40px, 14vw, 58px); }
+  .lede { font-size: 16px; }
+  .status-card {
+    min-width: 0;
+    width: 100%;
+    padding: 16px;
+    border-radius: 20px;
+  }
+  .controls { gap: 16px; padding: 16px; border-radius: 22px; }
+  .control-group { display: grid; grid-template-columns: 1fr; width: 100%; }
+  .primary-button,
+  .secondary-button { width: 100%; }
+  .drop-zone { min-height: 118px; border-radius: 22px; }
+  .drop-zone strong { font-size: clamp(28px, 10vw, 42px); }
+  .drop-zone span { padding: 0 20px; font-size: 14px; }
+  .progress-header { align-items: start; }
+  .bulk-actions { display: grid; grid-template-columns: 1fr; }
+  .result-card { padding: 14px; border-radius: 22px; }
+  .result-head { display: grid; grid-template-columns: 1fr; gap: 10px; }
+  .result-badge { justify-self: start; }
+  .result-name { font-size: 20px; }
+  .result-meta { gap: 6px; }
+  .meta-item { width: 100%; justify-content: space-between; border-radius: 12px; }
+  .frames-grid { gap: 14px; }
+  figure .secondary-button { margin-top: 2px; }
+  img { max-height: none; border-radius: 14px; }
+  #logOutput { max-height: 150px; font-size: 12px; }
+  .app-shell.has-results { padding-top: max(14px, env(safe-area-inset-top)); }
+  .app-shell.has-results .hero { display: none; }
+  .app-shell.has-results .controls { margin-bottom: 10px; }
+}
+
+@media (max-width: 520px) {
+  .app-shell { width: min(100% - 18px, 1180px); }
+  .panel, .drop-zone, .result-card { border-radius: 18px; }
+  .progress-panel { padding: 14px; }
+  .log-panel { padding: 14px; }
+}
+
+
+.format-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -2px 0 16px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.format-strip strong { color: var(--text); }
+.format-strip span {
+  padding: 4px 9px;
+  border: 1px solid rgba(137, 201, 37, 0.32);
+  border-radius: 999px;
+  color: #e9f5d7;
+  background: rgba(137, 201, 37, 0.08);
+  font-weight: 800;
+}
+.format-strip small { flex-basis: 100%; line-height: 1.4; }
+
+.notes { overflow: hidden; }
+.notes summary {
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 850;
+  list-style-position: inside;
+}
+.notes-content { margin-top: 16px; }
+.notes-content h2 { margin: 16px 0 8px; font-size: 18px; }
+.notes-content h2:first-child { margin-top: 0; }
+.notes-content strong { color: #e5e7e2; }
+
+.app-shell.has-results .format-strip { display: none; }
+
+@media (max-width: 900px) {
+  .format-strip { margin-bottom: 12px; padding: 0 2px; }
+  .format-strip small { font-size: 12px; }
+  .notes { display: block; margin-top: 16px; }
+  .notes-content { font-size: 14px; }
 }

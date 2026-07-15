@@ -1,3 +1,5 @@
-# Browser Frame Tool
+# First + Last Frame Extractor
 
-Static browser utility. Files are processed locally in the browser. Not intended for search indexing.
+Browser-only utility supporting MP4, MOV, M4V and WebM files. Videos remain local and are not uploaded. Browser codec support varies.
+
+Outputs are automatically renamed when selected source files would otherwise create duplicate PNG names.

@@ -2,36 +2,37 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1c1b1c" />
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
   <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
   <meta name="bingbot" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
-  <meta name="description" content="Local browser utility. Not intended for search indexing." />
+  <meta name="description" content="Local browser utility for extracting first and last frames from common browser-playable video formats. Not intended for search indexing." />
   <title>First + Last Frame Extractor</title>
-  <link rel="stylesheet" href="style.css?v=3" />
+  <link rel="stylesheet" href="style.css?v=6.1" />
 </head>
 <body>
   <main class="app-shell">
     <header class="hero">
       <div>
-        <p class="eyebrow">Browser-only MP4 frame grabber</p>
+        <p class="eyebrow">Browser-only video frame grabber</p>
         <h1>First + Last Frame Extractor</h1>
         <p class="lede">
-          Drop MP4 files here and export PNG stills for first-frame and last-frame animation anchors.
+          Drop MP4, MOV, M4V or WebM files here and export PNG stills for first-frame and last-frame animation anchors.
           Files stay on your machine and are processed locally in the browser.
         </p>
       </div>
       <div class="status-card" aria-live="polite">
         <span class="status-label">Status</span>
         <strong id="statusText">Ready</strong>
-        <small id="versionText">v3 QC</small>
+        <small id="versionText">v6.1 QC</small>
       </div>
     </header>
 
     <section class="panel controls" aria-label="Controls">
       <div class="control-group">
-        <button id="chooseFilesButton" class="primary-button" type="button">Choose MP4 files</button>
-        <input id="fileInput" type="file" accept="video/mp4,.mp4" multiple hidden />
+        <button id="chooseFilesButton" class="primary-button" type="button">Choose video files</button>
+        <input id="fileInput" type="file" accept="video/mp4,video/quicktime,video/x-m4v,video/webm,.mp4,.mov,.m4v,.webm" multiple hidden />
         <button id="clearButton" class="secondary-button" type="button">Clear</button>
       </div>
 
@@ -50,10 +51,16 @@
       </div>
     </section>
 
+    <div class="format-strip" role="note">
+      <strong>Supported containers:</strong>
+      <span>MP4</span><span>MOV</span><span>M4V</span><span>WebM</span>
+      <small>Playback still depends on the codec supported by your browser.</small>
+    </div>
+
     <section id="dropZone" class="drop-zone" aria-label="Drop zone">
       <div>
-        <strong>Drop MP4 files here</strong>
-        <span>or use the button above. Multiple files are processed one by one.</span>
+        <strong>Drop video files here</strong>
+        <span>or use the button above. On mobile, use the button. Multiple files are processed one by one.</span>
       </div>
     </section>
 
@@ -71,25 +78,38 @@
       </div>
     </section>
 
+    <section id="results" class="results" aria-label="Results"></section>
+
     <section class="panel log-panel" aria-label="Diagnostics">
       <div class="log-head">
         <h2>Diagnostics</h2>
         <button id="copyLogButton" class="secondary-button small-button" type="button">Copy log</button>
       </div>
-      <pre id="logOutput">Ready. Build v3 QC.</pre>
+      <pre id="logOutput">Ready. Build v6.1 regression QC.</pre>
     </section>
 
-    <section id="results" class="results" aria-label="Results"></section>
-
-    <section class="panel notes">
-      <h2>Important notes</h2>
-      <ul>
-        <li>This simple version uses the browser video player and canvas, not FFmpeg.</li>
-        <li>The first frame is normally reliable. The final frame is captured near the end of the video using the offset above.</li>
-        <li>If a file fails, check the Diagnostics panel. Some MP4 codecs may not be playable by your browser.</li>
-        <li>No file is uploaded. The page only reads files selected from your computer.</li>
-      </ul>
-    </section>
+    <details class="panel notes">
+      <summary>Supported formats, limitations and privacy</summary>
+      <div class="notes-content">
+        <h2>Supported video containers</h2>
+        <ul>
+          <li><strong>MP4 and M4V:</strong> H.264 is the most reliable option across modern browsers.</li>
+          <li><strong>MOV:</strong> H.264 MOV files usually work. HEVC support varies by browser, operating system and company policy. ProRes is generally not browser-playable.</li>
+          <li><strong>WebM:</strong> VP8, VP9 and AV1 may work where the browser supports those codecs.</li>
+          <li><strong>Not targeted:</strong> AVI, MKV, MXF, DNxHD, DNxHR and other editing or broadcast formats.</li>
+        </ul>
+        <h2>How it works</h2>
+        <ul>
+          <li>This version uses the browser video player and canvas, not FFmpeg.</li>
+          <li>The first frame is normally reliable. The final frame is captured near the end using the offset above.</li>
+          <li>Frame rate and codec are read from the file where possible. Unusual files may show unknown.</li>
+          <li>No video is uploaded. Processing and ZIP creation happen locally in your browser.</li>
+          <li>If selected files share the same base name, the container name is added to exported PNG filenames to prevent ZIP entries being overwritten.</li>
+          <li>On phones and tablets, use Choose video files. Download all as ZIP is usually the most reliable batch-download option.</li>
+          <li>If a file fails, check Diagnostics. A supported extension does not guarantee its internal codec can be decoded.</li>
+        </ul>
+      </div>
+    </details>
   </main>
 
   <template id="resultTemplate">
@@ -116,6 +136,6 @@
     </article>
   </template>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=6.1"></script>
 </body>
 </html>

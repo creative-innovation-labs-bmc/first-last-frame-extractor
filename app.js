@@ -1,4 +1,7 @@
-const APP_VERSION = 'v5-mobile-qc-2026-07-10';
+const APP_VERSION = 'v6.1-multiformat-regression-qc-2026-07-15';
+
+const SUPPORTED_EXTENSIONS = new Set(['mp4', 'mov', 'm4v', 'webm']);
+const SUPPORTED_MIME_TYPES = new Set(['video/mp4', 'video/quicktime', 'video/x-m4v', 'video/webm']);
 
 const appShell = document.querySelector('.app-shell');
 const chooseFilesButton = document.getElementById('chooseFilesButton');
@@ -76,12 +79,12 @@ window.addEventListener('unhandledrejection', (event) => {
 async function handleFiles(fileList) {
   if (state.processing) return;
 
-  const files = Array.from(fileList).filter(isProbablyMp4);
-  addLog(`Selected ${fileList.length} file(s). MP4 candidates: ${files.length}.`);
+  const files = Array.from(fileList).filter(isSupportedVideoFile);
+  addLog(`Selected ${fileList.length} file(s). Supported video candidates: ${files.length}.`);
 
   if (!files.length) {
-    setStatus('No MP4 files found');
-    progressText.textContent = 'Choose or drop MP4 files.';
+    setStatus('No supported videos found');
+    progressText.textContent = 'Choose MP4, MOV, M4V or WebM files.';
     return;
   }
 
@@ -91,6 +94,7 @@ async function handleFiles(fileList) {
   updateProgress(0, files.length);
 
   const offset = readOffset();
+  const outputStems = makeUniqueOutputStems(files, state.results);
   addLog(`Using last-frame offset: ${offset.toFixed(3)}s.`);
 
   let successCount = 0;
@@ -103,7 +107,12 @@ async function handleFiles(fileList) {
     addLog(`Start: ${file.name} (${formatBytes(file.size)}, type: ${file.type || 'unknown'}).`);
 
     try {
-      const result = await extractFramesFromVideo(file, offset, (message) => addLog(`${file.name}: ${message}`));
+      const result = await extractFramesFromVideo(
+        file,
+        offset,
+        (message) => addLog(`${file.name}: ${message}`),
+        outputStems[i],
+      );
       state.results.push(result);
       renderResult(result);
       successCount += 1;
@@ -130,8 +139,22 @@ async function handleFiles(fileList) {
   fileInput.value = '';
 }
 
-function isProbablyMp4(file) {
-  return file.type === 'video/mp4' || file.name.toLowerCase().endsWith('.mp4');
+function isSupportedVideoFile(file) {
+  const extension = getFileExtension(file.name);
+  return SUPPORTED_MIME_TYPES.has((file.type || '').toLowerCase()) || SUPPORTED_EXTENSIONS.has(extension);
+}
+
+function getFileExtension(fileName) {
+  const match = String(fileName || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+  return match ? match[1] : '';
+}
+
+function detectContainer(file) {
+  const extension = getFileExtension(file.name);
+  if (extension === 'webm' || file.type === 'video/webm') return { key: 'webm', label: 'WebM' };
+  if (extension === 'mov' || file.type === 'video/quicktime') return { key: 'mov', label: 'QuickTime MOV' };
+  if (extension === 'm4v' || file.type === 'video/x-m4v') return { key: 'm4v', label: 'M4V' };
+  return { key: 'mp4', label: 'MP4' };
 }
 
 function readOffset() {
@@ -140,7 +163,7 @@ function readOffset() {
   return 0.08;
 }
 
-async function extractFramesFromVideo(file, endOffsetSeconds, log) {
+async function extractFramesFromVideo(file, endOffsetSeconds, log, outputStem = stripExtension(file.name)) {
   const objectUrl = URL.createObjectURL(file);
   const video = document.createElement('video');
 
@@ -157,7 +180,7 @@ async function extractFramesFromVideo(file, endOffsetSeconds, log) {
 
     const duration = video.duration;
     if (!Number.isFinite(duration) || duration <= 0) {
-      throw new Error('The browser could not read this video duration. The codec or MP4 structure may not be supported by this browser.');
+      throw new Error('The browser could not read this video duration. The container or codec may not be supported by this browser.');
     }
 
     const width = video.videoWidth;
@@ -166,10 +189,12 @@ async function extractFramesFromVideo(file, endOffsetSeconds, log) {
       throw new Error('The browser could not read this video size. The codec may not be supported by this browser.');
     }
 
-    log(`Metadata OK: ${width}x${height}, ${duration.toFixed(3)}s.`);
+    const container = detectContainer(file);
+    const playConfidence = file.type ? video.canPlayType(file.type) : '';
+    log(`Metadata OK: ${width}x${height}, ${duration.toFixed(3)}s, container ${container.label}, browser confidence ${playConfidence || 'not reported'}.`);
 
-    const mp4Info = await readMp4VideoInfo(file, duration, log);
-    log(`Video info: frame rate ${mp4Info.frameRateLabel}, codec ${mp4Info.codecLabel}.`);
+    const videoInfo = await readVideoInfo(file, duration, log);
+    log(`Video info: frame rate ${videoInfo.frameRateLabel}, codec ${videoInfo.codecLabel}.`);
 
     const firstTime = 0;
     const lastTime = Math.max(0, duration - endOffsetSeconds);
@@ -180,9 +205,8 @@ async function extractFramesFromVideo(file, endOffsetSeconds, log) {
     log(`Capturing last frame at ${lastTime.toFixed(3)}s.`);
     const last = await captureFrame(video, lastTime, width, height, log);
 
-    const baseName = stripExtension(file.name);
-    const firstName = `${baseName}_FirstFrame.png`;
-    const lastName = `${baseName}_LastFrame.png`;
+    const firstName = `${outputStem}_FirstFrame.png`;
+    const lastName = `${outputStem}_LastFrame.png`;
 
     return {
       ok: true,
@@ -190,10 +214,12 @@ async function extractFramesFromVideo(file, endOffsetSeconds, log) {
       duration,
       width,
       height,
-      frameRate: mp4Info.frameRate,
-      frameRateLabel: mp4Info.frameRateLabel,
-      codec: mp4Info.codec,
-      codecLabel: mp4Info.codecLabel,
+      container: videoInfo.container,
+      containerLabel: videoInfo.containerLabel,
+      frameRate: videoInfo.frameRate,
+      frameRateLabel: videoInfo.frameRateLabel,
+      codec: videoInfo.codec,
+      codecLabel: videoInfo.codecLabel,
       offset: endOffsetSeconds,
       firstTime: first.time,
       lastTime: last.time,
@@ -357,7 +383,7 @@ function mediaErrorMessage(error) {
     1: 'Video loading was aborted.',
     2: 'A network error occurred while loading the video.',
     3: 'The browser could not decode this video. The codec may be unsupported.',
-    4: 'The browser says this MP4 source is not supported. The codec may be unsupported.',
+    4: 'The browser says this video source is not supported. The container or codec may be unsupported.',
   };
   return messages[error.code] || `Video error code ${error.code}.`;
 }
@@ -401,6 +427,7 @@ function renderError(result) {
 
 function makeResultMetaHtml(result) {
   const items = [
+    `container: <strong>${escapeHtml(result.containerLabel || 'unknown')}</strong>`,
     `${escapeHtml(String(result.width))}×${escapeHtml(String(result.height))}`,
     `duration: <strong>${escapeHtml(formatSeconds(result.duration))}</strong>`,
     `frame rate: <strong>${escapeHtml(result.frameRateLabel || 'unknown')}</strong>`,
@@ -481,6 +508,45 @@ function stripExtension(fileName) {
   return fileName.replace(/\.[^/.]+$/, '');
 }
 
+
+function makeUniqueOutputStems(files, existingResults = []) {
+  const usedNames = new Set();
+
+  for (const result of existingResults) {
+    if (!result?.ok) continue;
+    if (result.firstName) usedNames.add(result.firstName.toLowerCase());
+    if (result.lastName) usedNames.add(result.lastName.toLowerCase());
+  }
+
+  const baseCounts = new Map();
+  for (const file of files) {
+    const baseKey = stripExtension(file.name).toLowerCase();
+    baseCounts.set(baseKey, (baseCounts.get(baseKey) || 0) + 1);
+  }
+
+  return files.map((file) => {
+    const baseName = stripExtension(file.name) || 'video';
+    const baseKey = baseName.toLowerCase();
+    const extension = getFileExtension(file.name).toUpperCase() || 'VIDEO';
+    const needsContainerSuffix = (baseCounts.get(baseKey) || 0) > 1;
+    const preferredStem = needsContainerSuffix ? `${baseName}_${extension}` : baseName;
+
+    let stem = preferredStem;
+    let sequence = 2;
+    while (
+      usedNames.has(`${stem}_firstframe.png`.toLowerCase()) ||
+      usedNames.has(`${stem}_lastframe.png`.toLowerCase())
+    ) {
+      stem = `${preferredStem}_${sequence}`;
+      sequence += 1;
+    }
+
+    usedNames.add(`${stem}_firstframe.png`.toLowerCase());
+    usedNames.add(`${stem}_lastframe.png`.toLowerCase());
+    return stem;
+  });
+}
+
 function formatSeconds(seconds) {
   return `${seconds.toFixed(3)}s`;
 }
@@ -499,20 +565,127 @@ function formatBytes(bytes) {
 }
 
 
-async function readMp4VideoInfo(file, fallbackDurationSeconds, log) {
+async function readVideoInfo(file, fallbackDurationSeconds, log) {
+  const container = detectContainer(file);
+  let parsed = unknownVideoInfo();
+
   try {
     const buffer = await file.arrayBuffer();
-    const parsed = parseMp4VideoInfo(buffer, fallbackDurationSeconds);
-    return parsed;
+    if (container.key === 'webm') {
+      parsed = parseWebmVideoInfo(buffer);
+    } else {
+      parsed = parseMp4VideoInfo(buffer, fallbackDurationSeconds);
+    }
   } catch (error) {
-    log(`MP4 metadata parser unavailable: ${error?.message || error}.`);
-    return {
-      frameRate: null,
-      frameRateLabel: 'unknown',
-      codec: null,
-      codecLabel: 'unknown',
-    };
+    log(`${container.label} metadata parser unavailable: ${error?.message || error}.`);
   }
+
+  return {
+    ...parsed,
+    container: container.key,
+    containerLabel: container.label,
+  };
+}
+
+function unknownVideoInfo() {
+  return {
+    frameRate: null,
+    frameRateLabel: 'unknown',
+    codec: null,
+    codecLabel: 'unknown',
+  };
+}
+
+function parseWebmVideoInfo(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const codecEntry = [
+    ['V_VP9', 'VP9'],
+    ['V_VP8', 'VP8'],
+    ['V_AV1', 'AV1'],
+    ['V_MPEG4/ISO/AVC', 'H.264 AVC'],
+    ['V_MPEGH/ISO/HEVC', 'H.265 HEVC'],
+  ].find(([codecId]) => indexOfAscii(bytes, codecId) >= 0);
+
+  const codec = codecEntry ? codecEntry[0] : null;
+  const codecLabel = codecEntry ? `${codecEntry[1]} (${codecEntry[0]})` : 'WebM codec unknown';
+
+  let frameRate = null;
+  const defaultDuration = findEbmlUnsigned(bytes, [0x23, 0xE3, 0x83]);
+  if (Number.isFinite(defaultDuration) && defaultDuration > 0) {
+    frameRate = 1_000_000_000 / defaultDuration;
+  }
+
+  if (!Number.isFinite(frameRate) || frameRate <= 0) {
+    frameRate = findEbmlFloat(bytes, [0x23, 0x83, 0xE3]);
+  }
+
+  return {
+    frameRate,
+    frameRateLabel: formatFrameRateLabel(frameRate),
+    codec,
+    codecLabel,
+  };
+}
+
+function indexOfAscii(bytes, text) {
+  const pattern = new TextEncoder().encode(text);
+  outer: for (let i = 0; i <= bytes.length - pattern.length; i += 1) {
+    for (let j = 0; j < pattern.length; j += 1) {
+      if (bytes[i + j] !== pattern[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+
+function findBytePattern(bytes, pattern) {
+  outer: for (let i = 0; i <= bytes.length - pattern.length; i += 1) {
+    for (let j = 0; j < pattern.length; j += 1) {
+      if (bytes[i + j] !== pattern[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+
+function readEbmlSize(bytes, offset) {
+  if (offset >= bytes.length) return null;
+  const first = bytes[offset];
+  let mask = 0x80;
+  let length = 1;
+  while (length <= 8 && !(first & mask)) {
+    mask >>= 1;
+    length += 1;
+  }
+  if (length > 8 || offset + length > bytes.length) return null;
+
+  let value = first & (mask - 1);
+  for (let i = 1; i < length; i += 1) value = value * 256 + bytes[offset + i];
+  return { length, value };
+}
+
+function findEbmlUnsigned(bytes, elementId) {
+  const index = findBytePattern(bytes, elementId);
+  if (index < 0) return null;
+  const sizeInfo = readEbmlSize(bytes, index + elementId.length);
+  if (!sizeInfo || sizeInfo.value < 1 || sizeInfo.value > 8) return null;
+  const dataStart = index + elementId.length + sizeInfo.length;
+  if (dataStart + sizeInfo.value > bytes.length) return null;
+
+  let value = 0;
+  for (let i = 0; i < sizeInfo.value; i += 1) value = value * 256 + bytes[dataStart + i];
+  return value;
+}
+
+function findEbmlFloat(bytes, elementId) {
+  const index = findBytePattern(bytes, elementId);
+  if (index < 0) return null;
+  const sizeInfo = readEbmlSize(bytes, index + elementId.length);
+  if (!sizeInfo || ![4, 8].includes(sizeInfo.value)) return null;
+  const dataStart = index + elementId.length + sizeInfo.length;
+  if (dataStart + sizeInfo.value > bytes.length) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset + dataStart, sizeInfo.value);
+  return sizeInfo.value === 4 ? view.getFloat32(0, false) : view.getFloat64(0, false);
 }
 
 function parseMp4VideoInfo(buffer, fallbackDurationSeconds) {
@@ -719,12 +892,7 @@ function readStz2SampleCount(view, stz2) {
 }
 
 function unknownMp4Info() {
-  return {
-    frameRate: null,
-    frameRateLabel: 'unknown',
-    codec: null,
-    codecLabel: 'unknown',
-  };
+  return unknownVideoInfo();
 }
 
 function formatFrameRateLabel(frameRate) {
@@ -747,6 +915,7 @@ function formatCodecLabel(codec) {
     av01: 'AV1',
     mp4v: 'MPEG-4 Visual',
     vp09: 'VP9',
+    vp08: 'VP8',
   };
   return labels[family] ? `${labels[family]} (${codec})` : codec;
 }
